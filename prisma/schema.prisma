@@ -1,0 +1,203 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Existing enums (enhanced)
+enum AccountType {
+  CURRENT_ACCOUNT
+  SAVINGS_ACCOUNT
+  SPENDING_ACCOUNT
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum PortfolioProvider {
+  TRADING212
+  KRAKEN
+  OTHER
+}
+
+enum PortfolioType {
+  INVEST
+  ISA
+  CRYPTO
+  LISA
+}
+
+// NEW: Symbol resolution status
+enum ResolutionStatus {
+  RESOLVED      // Auto-resolved successfully
+  MANUAL        // Manually set by user
+  PENDING       // Needs resolution
+  FAILED        // Resolution failed
+}
+
+// Existing models (unchanged)
+model Account {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  type      AccountType
+  provider  String
+  balance   Decimal     @default(0) @db.Decimal(10, 2)
+  currency  String      @default("GBP")
+  isActive  Boolean     @default(true)
+  
+  totalSpent      Decimal @default(0) @db.Decimal(10, 2)
+  lastResetDate   DateTime?
+  
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  
+  transactions Transaction[]
+  
+  @@map("accounts")
+}
+
+model Category {
+  id    String @id @default(cuid())
+  name  String @unique
+  color String @default("#3B82F6")
+  icon  String @default("💰")
+  
+  transactions Transaction[]
+  
+  @@map("categories")
+}
+
+model Transaction {
+  id          String          @id @default(cuid())
+  amount      Decimal         @db.Decimal(10, 2)
+  type        TransactionType
+  description String?
+  date        DateTime        @default(now())
+  
+  accountId   String
+  categoryId  String
+  
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  
+  account     Account         @relation(fields: [accountId], references: [id])
+  category    Category        @relation(fields: [categoryId], references: [id])
+  
+  @@map("transactions")
+}
+
+// ENHANCED: Investment Position with symbol resolution
+model InvestmentPosition {
+  id            String           @id @default(cuid())
+  portfolioId   String
+  symbol        String           // Original symbol from CSV
+  name          String?
+  isin          String?
+  quantity      Decimal          @db.Decimal(18, 8)
+  avgPrice      Decimal          @db.Decimal(12, 4)
+  currentPrice  Decimal          @db.Decimal(12, 4)
+  currentValue  Decimal          @db.Decimal(12, 2)
+  unrealisedPL  Decimal          @db.Decimal(12, 2)
+  currency      String           @default("GBP")
+  
+  buyExchangeRate     Decimal?   @db.Decimal(8, 4)
+  currentExchangeRate Decimal?   @db.Decimal(8, 4)
+  
+  // ENHANCED: Symbol resolution fields
+  resolvedSymbol      String?           // Alpha Vantage symbol (e.g., "ARKK.LON")
+  resolutionStatus    ResolutionStatus  @default(PENDING)
+  resolutionSource    String?           // "auto-isin", "auto-currency", "manual", "fallback"
+  lastResolved        DateTime?
+  needsResolution     Boolean           @default(true)
+  
+  // DEPRECATED: Keep for migration, remove later
+  preferredSymbol     String?           // Will migrate to resolvedSymbol
+  
+  lastUpdated   DateTime         @updatedAt
+  createdAt     DateTime         @default(now())
+  
+  portfolio     PortfolioAccount @relation(fields: [portfolioId], references: [id])
+  
+  @@map("investment_positions")
+}
+
+// NEW: ISIN to Symbol mapping cache
+model SymbolMapping {
+  id              String   @id @default(cuid())
+  isin            String?  // Can be null for non-ISIN mappings
+  originalSymbol  String   // Symbol from CSV/import
+  alphaSymbol     String   // Alpha Vantage symbol
+  currency        String   // Currency this mapping is for
+  exchange        String   // Exchange name (e.g., "London Stock Exchange")
+  region          String   // Alpha Vantage region
+  
+  // Validation
+  verified        Boolean  @default(false)
+  hasPrice        Boolean  @default(false)
+  lastPriceCheck  DateTime?
+  
+  // Usage tracking
+  useCount        Int      @default(1)
+  lastUsed        DateTime @default(now())
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@unique([isin, currency])
+  @@unique([originalSymbol, currency])
+  @@map("symbol_mappings")
+}
+
+// NEW: API usage tracking
+model APIUsage {
+  id          String   @id @default(cuid())
+  provider    String   // "alpha_vantage", "finnhub"
+  endpoint    String   // "GLOBAL_QUOTE", "SYMBOL_SEARCH"
+  callsToday  Int      @default(0)
+  callsThisMinute Int  @default(0)
+  lastCall    DateTime @default(now())
+  date        DateTime @default(now())
+  
+  @@unique([provider, date])
+  @@map("api_usage")
+}
+
+// Existing models (unchanged)
+model PortfolioAccount {
+  id          String            @id @default(cuid())
+  provider    PortfolioProvider
+  accountType PortfolioType
+  accountName String            @unique
+  totalValue  Decimal           @default(0) @db.Decimal(12, 2)
+  unrealisedPL Decimal          @default(0) @db.Decimal(12, 2)
+  currency    String            @default("GBP")
+  isActive    Boolean           @default(true)
+  lastUpdated DateTime          @updatedAt
+  createdAt   DateTime          @default(now())
+  
+  positions   InvestmentPosition[]
+  imports     ImportHistory[]
+  
+  @@map("portfolio_accounts")
+}
+
+model ImportHistory {
+  id              String           @id @default(cuid())
+  portfolioId     String?
+  sourceType      String
+  fileName        String?
+  importDate      DateTime         @default(now())
+  recordsImported Int              @default(0)
+  status          String           @default("SUCCESS")
+  summary         String?
+  
+  portfolio       PortfolioAccount? @relation(fields: [portfolioId], references: [id])
+  
+  @@map("import_history")
+}
